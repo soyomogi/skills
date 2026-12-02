@@ -2,7 +2,6 @@
 """Check that an ai-log cleanup preserves incoming Obsidian block wikilinks."""
 
 import argparse
-from collections import Counter
 from pathlib import Path
 import re
 import sys
@@ -13,18 +12,8 @@ BLOCK_ID = re.compile(r"(?:^|[ \t])\^([A-Za-z0-9-]+)[ \t]*$")
 BLOCK_LINK = re.compile(r"\[\[([^\]#|\r\n]*)#\^([A-Za-z0-9-]+)(?:\|[^\]\r\n]*)?\]\]")
 
 
-def block_anchors(text):
-    anchors = Counter()
-    previous = ""
-    for line in text.splitlines():
-        match = BLOCK_ID.search(line)
-        if match:
-            # A standalone ID refers to the preceding block.
-            context = previous if not line[:match.start()].strip() else ""
-            anchors[match[1], line, context] += 1
-        if line.strip():
-            previous = line
-    return anchors
+def block_ids(text):
+    return {match[1] for line in text.splitlines() if (match := BLOCK_ID.search(line))}
 
 
 def targets_note(link, source, note, vault):
@@ -46,7 +35,7 @@ def targets_note(link, source, note, vault):
 
 
 def affected_links(vault, note, original, candidate):
-    removed_ids = {block_id for block_id, _, _ in block_anchors(original) - block_anchors(candidate)}
+    removed_ids = block_ids(original) - block_ids(candidate)
     if not removed_ids:
         return
     for source in sorted(vault.rglob("*.md")):
