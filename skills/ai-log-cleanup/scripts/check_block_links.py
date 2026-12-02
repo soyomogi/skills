@@ -16,11 +16,13 @@ BLOCK_START = re.compile(r"^[ \t]*(?:[-+*]|\d+[.)]|#{1,6})[ \t]+")
 TIMESTAMP = re.compile(r"^[-+*][ \t]+([0-9]{14})(?=\s|$)")
 
 
-def block_anchors(text):
+def scan_note(text):
     anchors = defaultdict(list)
+    log_records = {}
     fence = None
     block = []
     previous_block = []
+    previous_block_start = None
     for number, line in enumerate(text.splitlines(), 1):
         marker = FENCE.match(line)
         if fence is not None:
@@ -31,22 +33,30 @@ def block_anchors(text):
             fence = marker[1]
             block = []
             previous_block = []
+            previous_block_start = None
             continue
 
         match = BLOCK_ID.search(line)
         body = (line[:match.start()] if match else line).strip()
         if body:
-            if BLOCK_START.match(line):
+            if not block or BLOCK_START.match(line):
                 block = []
+                previous_block_start = number
             block.append(body)
+            if TIMESTAMP.match(body):
+                log_records[number] = (body, None)
             previous_block = block
         else:
             block = []
         if match:
             # A standalone ID may be separated from its block by a blank line.
             target = body or "\n".join(previous_block)
-            anchors[match[1]].append((number, target))
-    return anchors
+            block_id = match[1]
+            anchors[block_id].append((number, target))
+            if previous_block_start in log_records:
+                record_body, _ = log_records[previous_block_start]
+                log_records[previous_block_start] = (record_body, block_id)
+    return anchors, log_records
 
 
 def is_shortening(original, candidate):
@@ -59,6 +69,19 @@ def is_shortening(original, candidate):
             return False
     remaining = iter(original)
     return all(character in remaining for character in candidate)
+
+
+def unmatched_log_record(original, candidate):
+    # Consume each source record at most once, including records without an ID.
+    source = iter(original.values())
+    for line, (body, block_id) in candidate.items():
+        found = any(
+            (block_id is None or block_id == original_id) and is_shortening(original_body, body)
+            for original_body, original_id in source
+        )
+        if not found:
+            return line
+    return None
 
 
 def anchor_problems(path, original, candidate):
@@ -131,9 +154,15 @@ def main():
             parser.error("Save the candidate outside the vault")
         original = note.read_text(encoding="utf-8")
         candidate = args.candidate.read_text(encoding="utf-8")
-        original_anchors = block_anchors(original)
-        candidate_anchors = block_anchors(candidate)
+        original_anchors, original_records = scan_note(original)
+        candidate_anchors, candidate_records = scan_note(candidate)
         problems = list(anchor_problems(args.path, original_anchors, candidate_anchors))
+        unmatched_line = unmatched_log_record(original_records, candidate_records)
+        if unmatched_line is not None:
+            problems.append(
+                f"{args.path}:{unmatched_line}: log record does not match the original sequence "
+                "with its original block ID"
+            )
         removed_ids = original_anchors.keys() - candidate_anchors.keys()
         problems.extend(affected_links(vault, note, removed_ids, candidate))
     except (OSError, UnicodeError) as error:
