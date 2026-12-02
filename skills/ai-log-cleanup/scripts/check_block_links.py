@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
-"""Check that an ai-log cleanup preserves incoming Obsidian block wikilinks."""
+"""Check that an ai-log cleanup preserves Obsidian block anchors and links."""
 
 import argparse
+from collections import defaultdict
 from pathlib import Path
 import re
 import sys
@@ -10,10 +11,77 @@ from urllib.parse import unquote
 
 BLOCK_ID = re.compile(r"(?:^|[ \t])\^([A-Za-z0-9-]+)[ \t]*$")
 BLOCK_LINK = re.compile(r"\[\[([^\]#|\r\n]*)#\^([A-Za-z0-9-]+)(?:\|[^\]\r\n]*)?\]\]")
+FENCE = re.compile(r"^ {0,3}(`{3,}|~{3,})")
+BLOCK_START = re.compile(r"^[ \t]*(?:[-+*]|\d+[.)]|#{1,6})[ \t]+")
+TIMESTAMP = re.compile(r"^[-+*][ \t]+([0-9]{14})(?=\s|$)")
 
 
-def block_ids(text):
-    return {match[1] for line in text.splitlines() if (match := BLOCK_ID.search(line))}
+def block_anchors(text):
+    anchors = defaultdict(list)
+    fence = None
+    block = []
+    previous_block = []
+    for number, line in enumerate(text.splitlines(), 1):
+        marker = FENCE.match(line)
+        if fence is not None:
+            if marker and marker[1][0] == fence[0] and len(marker[1]) >= len(fence):
+                fence = None
+            continue
+        if marker:
+            fence = marker[1]
+            block = []
+            previous_block = []
+            continue
+
+        match = BLOCK_ID.search(line)
+        body = (line[:match.start()] if match else line).strip()
+        if body:
+            if BLOCK_START.match(line):
+                block = []
+            block.append(body)
+            previous_block = block
+        else:
+            block = []
+        if match:
+            # A standalone ID may be separated from its block by a blank line.
+            target = body or "\n".join(previous_block)
+            anchors[match[1]].append((number, target))
+    return anchors
+
+
+def is_shortening(original, candidate):
+    if not candidate:
+        return False
+    original_timestamp = TIMESTAMP.match(original)
+    if original_timestamp:
+        candidate_timestamp = TIMESTAMP.match(candidate)
+        if not candidate_timestamp or candidate_timestamp[1] != original_timestamp[1]:
+            return False
+    remaining = iter(original)
+    return all(character in remaining for character in candidate)
+
+
+def anchor_problems(path, original, candidate):
+    previous_line = 0
+    for block_id, occurrences in candidate.items():
+        line, body = occurrences[0]
+        location = f"{path}:{line}"
+        if len(occurrences) > 1:
+            lines = ", ".join(str(number) for number, _ in occurrences)
+            yield f"{location}: duplicate block ID ^{block_id} (lines {lines})"
+        elif block_id not in original:
+            yield f"{location}: new block ID ^{block_id} in a deletion-only cleanup"
+        else:
+            original_line = next(
+                (number for number, text in original[block_id]
+                 if number > previous_line and is_shortening(text, body)),
+                None,
+            )
+            if original_line is None:
+                lines = ", ".join(str(number) for number, _ in original[block_id])
+                yield f"{location}: block ID ^{block_id} changed target (original lines {lines})"
+            else:
+                previous_line = original_line
 
 
 def targets_note(link, source, note, vault):
@@ -34,8 +102,7 @@ def targets_note(link, source, note, vault):
     return False
 
 
-def affected_links(vault, note, original, candidate):
-    removed_ids = block_ids(original) - block_ids(candidate)
+def affected_links(vault, note, removed_ids, candidate):
     if not removed_ids:
         return
     for source in sorted(vault.rglob("*.md")):
@@ -64,12 +131,16 @@ def main():
             parser.error("Save the candidate outside the vault")
         original = note.read_text(encoding="utf-8")
         candidate = args.candidate.read_text(encoding="utf-8")
-        affected = list(affected_links(vault, note, original, candidate))
+        original_anchors = block_anchors(original)
+        candidate_anchors = block_anchors(candidate)
+        problems = list(anchor_problems(args.path, original_anchors, candidate_anchors))
+        removed_ids = original_anchors.keys() - candidate_anchors.keys()
+        problems.extend(affected_links(vault, note, removed_ids, candidate))
     except (OSError, UnicodeError) as error:
         parser.error(str(error))
-    for link in affected:
-        print(link, file=sys.stderr)
-    return int(bool(affected))
+    for problem in problems:
+        print(problem, file=sys.stderr)
+    return int(bool(problems))
 
 
 if __name__ == "__main__":
