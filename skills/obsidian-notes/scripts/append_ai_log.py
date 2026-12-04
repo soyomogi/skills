@@ -151,8 +151,15 @@ def append_entries(path, entries, *, daily_path, note_link, timestamp=None):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--vault", required=True)
+    parser.add_argument(
+        "--vault", required=True,
+        help="Obsidian vault name, or vault directory when using --daily-path",
+    )
     parser.add_argument("--path", required=True, help="Work note path relative to the vault")
+    parser.add_argument(
+        "--daily-path", type=Path,
+        help="Today's daily note path (absolute or relative to the vault); skip Obsidian CLI",
+    )
     parser.add_argument("entries", nargs="*", help="Log entries in append order; omit to read stdin")
     args = parser.parse_args()
 
@@ -171,11 +178,16 @@ def main():
     if not entries:
         parser.error("Log entries must not be empty")
 
-    vault = Path(obsidian("vault", "info=path").strip()).resolve()
+    if args.daily_path is None:
+        vault = Path(obsidian("vault", "info=path").strip()).resolve()
+        daily = obsidian("daily:path").strip()
+        if not daily:
+            parser.error("Obsidian returned no daily note path")
+    else:
+        vault = Path(args.vault).expanduser().resolve()
+        daily = args.daily_path.expanduser()
+
     destination = (vault / args.path).resolve()
-    daily = obsidian("daily:path").strip()
-    if not daily:
-        parser.error("Obsidian returned no daily note path")
     daily_path = (vault / daily).resolve()
     if not all(path.is_relative_to(vault) for path in (destination, daily_path)):
         parser.error("Both notes must be inside the vault")

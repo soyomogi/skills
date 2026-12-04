@@ -1,6 +1,8 @@
+from contextlib import redirect_stderr, redirect_stdout
 import errno
 import importlib.util
 from concurrent.futures import ThreadPoolExecutor
+from io import StringIO
 from pathlib import Path
 import tempfile
 from types import SimpleNamespace
@@ -13,6 +15,60 @@ spec = importlib.util.spec_from_file_location(
 )
 log = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(log)
+
+
+class CommandLineTests(unittest.TestCase):
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name)
+        self.vault = self.root / "Test Vault"
+        self.note = self.vault / "work.md"
+        self.daily = self.vault / "daily" / "today.md"
+        self.daily.parent.mkdir(parents=True)
+        for path in (self.note, self.daily):
+            path.write_text("### ai-log\n", encoding="utf-8")
+
+    def run_main(self, vault, *options):
+        argv = ["append_ai_log.py", "--vault", str(vault), "--path", "work.md",
+                *options, "new log"]
+        with patch.object(log.sys, "argv", argv), redirect_stdout(StringIO()) as stdout:
+            log.main()
+        return stdout.getvalue().strip()
+
+    def assert_log_appended(self, reference):
+        self.assertIn("new log", self.note.read_text(encoding="utf-8"))
+        self.assertRegex(reference, r"^- \[\[work#\^\d{14}(?:-\d+)?\]\]$")
+        self.assertIn(reference, self.daily.read_text(encoding="utf-8"))
+
+    def test_direct_daily_path_skips_obsidian_with_absolute_or_relative_path(self):
+        for daily in (self.daily, self.daily.relative_to(self.vault)):
+            with self.subTest(daily=daily), patch.object(log.subprocess, "run") as run:
+                self.assert_log_appended(self.run_main(self.vault, "--daily-path", str(daily)))
+                run.assert_not_called()
+
+    def test_vault_name_still_resolves_both_paths_through_obsidian(self):
+        responses = [
+            SimpleNamespace(stdout=f"{self.vault}\n"),
+            SimpleNamespace(stdout="daily/today.md\n"),
+        ]
+        with patch.object(log.subprocess, "run", side_effect=responses) as run:
+            self.assert_log_appended(self.run_main("Test Vault"))
+        self.assertEqual([call.args[0] for call in run.call_args_list], [
+            ["obsidian", "vault=Test Vault", "vault", "info=path"],
+            ["obsidian", "vault=Test Vault", "daily:path"],
+        ])
+
+    def test_direct_daily_path_outside_vault_is_rejected(self):
+        outside_daily = self.root / "outside.md"
+        outside_daily.write_text("### ai-log\n", encoding="utf-8")
+        with patch.object(log.subprocess, "run") as run, redirect_stderr(StringIO()) as stderr:
+            with self.assertRaises(SystemExit):
+                self.run_main(self.vault, "--daily-path", str(outside_daily))
+        run.assert_not_called()
+        self.assertIn("Both notes must be inside the vault", stderr.getvalue())
+        for path in (self.note, outside_daily):
+            self.assertEqual(path.read_text(encoding="utf-8"), "### ai-log\n")
 
 
 class FileReplacementTests(unittest.TestCase):
