@@ -5,7 +5,7 @@ description: skill群の意味的な重複や責務分離を点検するとき�
 
 # Skill Audit
 
-配置規則と重複の判断基準は skill-authoring を参照する。
+監査前に `writing-for-agents` と [指示の配置・重複の判断基準](INSTRUCTION-RULES.md) を読む。
 
 ## 対象
 

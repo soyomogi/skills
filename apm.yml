@@ -15,6 +15,12 @@ dependencies:
       path: plugins/obsidian/skills/obsidian-cli
     - git: obsidianmd/obsidian-skills
       path: plugins/obsidian/skills/obsidian-markdown
+    - git: mattpocock/skills
+      path: skills/productivity/handoff
+      ref: 26fa27ad68141638ee4bc87a99b37dbca79a13da
+    - git: mattpocock/skills
+      path: skills/productivity/writing-for-agents
+      ref: 5863806dd4e15c63174bee4e7515a4256792ecfa
   mcp: []
 includes: auto
 scripts: {}

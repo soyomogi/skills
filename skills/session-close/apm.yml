@@ -4,7 +4,10 @@ description: Record work outcomes and prepare a handoff
 author: soyomogi
 license: MIT
 dependencies:
-  apm: []
+  apm:
+    - git: mattpocock/skills
+      path: skills/productivity/handoff
+      ref: 26fa27ad68141638ee4bc87a99b37dbca79a13da
   mcp: []
 includes: auto
 scripts: {}
