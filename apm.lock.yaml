@@ -20,6 +20,7 @@ dependencies:
   name: handoff
   host: github.com
   resolved_commit: 26fa27ad68141638ee4bc87a99b37dbca79a13da
+  resolved_ref: 26fa27ad68141638ee4bc87a99b37dbca79a13da
   version: unknown
   virtual_path: skills/productivity/handoff
   is_virtual: true
